@@ -47,13 +47,17 @@ Open a game, press **Edit play time** under a user, adjust hours and minutes wit
 > [!NOTE]
 > You need Linux, but you can use Windows and WSL2 to compile this project.
 
-1. Install or prepare the [PS5 Payload SDK](https://github.com/ps5-payload-dev/sdk).
-2. From the project directory, run:
+The pinned [PS5 Payload SDK](https://github.com/ps5-payload-dev/sdk) includes
+[firmware 14.42 support](https://github.com/ps5-payload-dev/sdk/commit/dfcd88c5b30c6afd60a8ee771e46fef23e6a6aa0).
+Install the [SDK prerequisites](https://github.com/ps5-payload-dev/sdk#prerequisites)
+and GNU Make. From the repository root, run:
 
-   ```sh
-   export PS5_PAYLOAD_SDK=/opt/ps5-payload-sdk
-   make
-   ```
+```sh
+git submodule update --init -- sdk
+export PS5_PAYLOAD_SDK="$HOME/ps5-payload-sdk"
+make -C sdk DESTDIR="$PS5_PAYLOAD_SDK" install
+make -C dev
+```
 
-The output is `PlayTime.elf`.
+The output is `dev/PlayTime-<version>.elf`.
 
