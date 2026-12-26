@@ -24,7 +24,7 @@ LDLIBS := -lkernel_sys -lSceUserService -lSceSystemService
 
 all: $(ELF)
 
-$(ELF): $(SOURCES) $(HEADERS) $(ASSETS)
+$(ELF): $(SOURCES) $(HEADERS) $(ASSETS) $(PS5_PAYLOAD_SDK)/target/lib/crt1.o
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(SOURCES) $(LDLIBS)
 
 clean:
