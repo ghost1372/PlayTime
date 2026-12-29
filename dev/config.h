@@ -29,6 +29,27 @@
 #define PLAYTIME_PORT 7788
 #endif
 
+/* 1: open the PS5 browser at http://127.0.0.1:<port> when the payload starts.
+ * 0: do not; use this when a host app opens the page itself (its own browser
+ * dialog), so the payload does not replace that app with the system browser.
+ * The Makefile sets this from LAUNCH_BROWSER (default 1). */
+#ifndef PLAYTIME_LAUNCH_BROWSER
+#define PLAYTIME_LAUNCH_BROWSER 1
+#endif
+
+/* Icon thumbnails: the console's 512x512 PNG icons are made into small JPEGs
+ * once (see icons.c) and cached here. PLAYTIME_ICON_SIZE is the card size,
+ * PLAYTIME_THUMB_SIZE the small size used in list rows. */
+#ifndef PLAYTIME_ICON_SIZE
+#define PLAYTIME_ICON_SIZE 384
+#endif
+#ifndef PLAYTIME_THUMB_SIZE
+#define PLAYTIME_THUMB_SIZE 160
+#endif
+#ifndef PLAYTIME_THUMB_DIR
+#define PLAYTIME_THUMB_DIR "/data/playtime-thumbs"
+#endif
+
 /* Anti-CSRF header the UI sends on edits ("<name>: 1"); requests without it
  * are rejected. Matched case-insensitively. The page reads the name from
  * /api/info, so changing it here is enough. */
@@ -58,10 +79,12 @@
 /* Maximum number of console users listed (one tbl_iconinfo_<userId> each). */
 #define PLAYTIME_MAX_USERS 8
 
-/* Titles that are NOT listed: 9-character title IDs, comma separated. */
+/* Titles that are NOT listed: 9-character title IDs, comma separated.
+ * PPSA77890 is the PlayTime app itself (a Media app, not a game). */
 #define PLAYTIME_EXCLUDED_TITLES \
     "PPSA01650", /* YouTube */    \
     "PPSA01651", /* YouTube */    \
-    "PPSA01652"  /* YouTube */
+    "PPSA01652", /* YouTube */    \
+    "PPSA77890"  /* PlayTime app */
 
 #endif

@@ -6,10 +6,13 @@
  *   server.c  minimal HTTP server (GET, plus POST for play time edits)
  *   web/index.html  the web page, embedded into the payload at build time
  *
- * Open the UI on the PS5 browser (launched automatically) or from any device
- * on the same network at http://<ps5-ip>:<PLAYTIME_PORT from config.h>
+ * Open the UI on the PS5 browser (launched automatically when
+ * PLAYTIME_LAUNCH_BROWSER is 1, the default) or from any device on the same
+ * network at http://<ps5-ip>:<PLAYTIME_PORT from config.h>. Build with
+ * LAUNCH_BROWSER=0 when a host app opens the page itself.
  */
 
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,6 +25,7 @@
 
 #include "config.h"
 #include "games.h"
+#include "icons.h"
 #include "server.h"
 
 /*
@@ -45,13 +49,16 @@
     extern const size_t name##_size;
 
 INCASSET(web_index_html, "web/index.html");
+INCASSET(web_favicon_png, "web/favicon.png");
 
 /* Titles that are NOT listed: edit PLAYTIME_EXCLUDED_TITLES in config.h. */
 static const char *const EXCLUDED_TITLES[] = {PLAYTIME_EXCLUDED_TITLES};
 
 int sceUserServiceInitialize(void *arg);
 int sceUserServiceGetUserName(int user_id, char *name, size_t size);
+#if PLAYTIME_LAUNCH_BROWSER
 int sceSystemServiceLaunchWebBrowser(const char *uri, void *arg);
+#endif
 
 typedef struct {
     const char *database_path;
@@ -114,6 +121,10 @@ static int query_get(const char *query, const char *key, char *value,
     return -1;
 }
 
+/* Requests run in parallel threads, but edits share one database and the
+ * one-time backup, so only one edit runs at a time. */
+static pthread_mutex_t playtime_lock = PTHREAD_MUTEX_INITIALIZER;
+
 /* POST /api/playtime?id=<TITLEID>&user=<userId>&value=<units> */
 static void handle_set_playtime(int fd, const server_request_t *req,
                                 const context_t *ctx) {
@@ -123,6 +134,7 @@ static void handle_set_playtime(int fd, const server_request_t *req,
     char error[256];
     char *end = NULL;
     long long value;
+    int rc;
 
     if(strcmp(req->method, "POST") != 0) {
         server_send(fd, 405, "text/plain", "Method not allowed", 18, 0);
@@ -147,8 +159,11 @@ static void handle_set_playtime(int fd, const server_request_t *req,
         send_json_error(fd, 400, "Value must be a whole number.");
         return;
     }
-    if(games_set_playtime(ctx->database_path, id, user, value, error,
-                          sizeof error) != 0) {
+    pthread_mutex_lock(&playtime_lock);
+    rc = games_set_playtime(ctx->database_path, id, user, value, error,
+                            sizeof error);
+    pthread_mutex_unlock(&playtime_lock);
+    if(rc != 0) {
         send_json_error(fd, 500, error);
         return;
     }
@@ -171,6 +186,10 @@ static void handle_request(int fd, const server_request_t *req, void *user) {
     if(strcmp(path, "/") == 0 || strcmp(path, "/index.html") == 0) {
         server_send(fd, 200, "text/html; charset=utf-8", (const char *)web_index_html,
                     web_index_html_size, 0);
+    } else if(strcmp(path, "/favicon.png") == 0 ||
+              strcmp(path, "/favicon.ico") == 0) {
+        server_send(fd, 200, "image/png", (const char *)web_favicon_png,
+                    web_favicon_png_size, 1);
     } else if(strcmp(path, "/api/info") == 0) {
         char ip[64];
         char firmware[16];
@@ -200,19 +219,32 @@ static void handle_request(int fd, const server_request_t *req, void *user) {
         }
         server_send(fd, 200, "application/json; charset=utf-8", json, length, 0);
         free(json);
-    } else if(strncmp(path, "/icon/", 6) == 0) {
+    } else if(strncmp(path, "/icon/", 6) == 0 || strncmp(path, "/thumb/", 7) == 0) {
+        int thumb = path[1] == 't';
+        const char *name = path + (thumb ? 7 : 6);
         char title_id[16];
         char icon[256];
-        size_t len = strlen(path + 6);
 
-        /* Expect exactly "<TITLEID>.png"; games_icon_path() validates the ID. */
-        if(len == 13 && strcmp(path + 6 + 9, ".png") == 0) {
-            memcpy(title_id, path + 6, 9);
+        /* Expect exactly "<TITLEID>.jpg" (JPEG thumbnail) or "<TITLEID>.png"
+         * (the original icon); games_icon_path() validates the ID. */
+        if(strlen(name) == 13 &&
+           (strcmp(name + 9, ".jpg") == 0 || strcmp(name + 9, ".png") == 0)) {
+            memcpy(title_id, name, 9);
             title_id[9] = '\0';
             if(games_icon_path(ctx->database_path, title_id, icon,
-                               sizeof icon) == 0 &&
-               server_send_file(fd, icon, "image/png") == 0) {
-                return;
+                               sizeof icon) == 0) {
+                if(strcmp(name + 9, ".jpg") == 0) {
+                    if(icons_serve_jpeg(fd, title_id, icon,
+                                        thumb ? PLAYTIME_THUMB_SIZE
+                                              : PLAYTIME_ICON_SIZE) == 0) {
+                        return;
+                    }
+                }
+                /* Original PNG: the ".png" route, and the fallback when a
+                 * thumbnail could not be made. */
+                if(server_send_file(fd, icon, "image/png") == 0) {
+                    return;
+                }
             }
         }
         server_send(fd, 404, "text/plain", "Not found", 9, 0);
@@ -238,12 +270,14 @@ static int resolve_user_name(const char *user_id, char *name, size_t size) {
     return 0;
 }
 
+#if PLAYTIME_LAUNCH_BROWSER
 static void launch_ps5_browser(int port) {
     char url[64];
 
     snprintf(url, sizeof url, "http://127.0.0.1:%d", port);
     (void)sceSystemServiceLaunchWebBrowser(url, NULL);
 }
+#endif
 
 int main(void) {
     context_t ctx;
@@ -264,11 +298,15 @@ int main(void) {
     listen_fd = server_start(ctx.port);
     if(listen_fd < 0) {
         /* Port busy: an earlier instance is still serving, just open its UI. */
+#if PLAYTIME_LAUNCH_BROWSER
         launch_ps5_browser(ctx.port);
+#endif
         return 0;
     }
 
+#if PLAYTIME_LAUNCH_BROWSER
     launch_ps5_browser(ctx.port);
+#endif
     server_run(listen_fd, handle_request, &ctx);
     return 0;
 }

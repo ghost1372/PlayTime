@@ -7,18 +7,24 @@ else
     $(error PS5_PAYLOAD_SDK is undefined)
 endif
 
-PAYLOAD_VERSION ?= v1.1.0
+PAYLOAD_VERSION ?= v1.2.0
 ELF := PlayTime-$(PAYLOAD_VERSION).elf
 
-SOURCES := main.c games.c server.c sqlite/sqlite3.c
-HEADERS := config.h games.h server.h sqlite/sqlite3.h
-ASSETS  := web/index.html
+# 1: open the PS5 browser at http://127.0.0.1:<port> when the payload starts.
+# 0: do not; use this when a host app opens the page itself (LAUNCH_BROWSER=0).
+LAUNCH_BROWSER ?= 1
+
+SOURCES := main.c games.c icons.c server.c sqlite/sqlite3.c
+HEADERS := config.h games.h icons.h server.h sqlite/sqlite3.h \
+           stb/stb_image.h stb/stb_image_write.h
+ASSETS  := web/index.html web/favicon.png
 
 CPPFLAGS := -DPAYLOAD_VERSION=\"$(PAYLOAD_VERSION)\" \
+            -DPLAYTIME_LAUNCH_BROWSER=$(LAUNCH_BROWSER) \
             -DSQLITE_THREADSAFE=1 -DSQLITE_OMIT_LOAD_EXTENSION \
             -DSQLITE_OMIT_SHARED_CACHE -DSQLITE_TEMP_STORE=2
 CFLAGS := -Wall -Werror -Os
-LDLIBS := -lkernel_sys -lSceUserService -lSceSystemService
+LDLIBS := -lkernel_sys -lSceUserService -lSceSystemService -lm
 
 .PHONY: all clean test debug
 
