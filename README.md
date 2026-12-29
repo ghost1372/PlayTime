@@ -32,6 +32,7 @@ Open it on the console's own browser or from a phone / laptop on the same networ
 - Search by name or title ID, filter PS5 / PS4, sort by most played, recent, A-Z or title ID.
 - Dark and light theme.
 - Edit play time per user (see below).
+- Small cached JPEG thumbnails of the game icons (`/icon/<id>.jpg` 384 px, `/thumb/<id>.jpg` 160 px), made on the console once and kept in `/data/playtime-thumbs`, so the page stays smooth on the console browser. Requests are served in parallel, so an idle browser connection cannot hold up the others.
 
 ## Editing play time
 
@@ -56,4 +57,10 @@ Open a game, press **Edit play time** under a user, adjust hours and minutes wit
    ```
 
 The output is `PlayTime.elf`.
+
+By default the payload opens the PS5 browser on `http://127.0.0.1:7788` when it starts. If the payload is started by an app that shows the page itself (for example in its own browser dialog), build with:
+
+```sh
+make LAUNCH_BROWSER=0
+```
 

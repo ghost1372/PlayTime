@@ -1,5 +1,6 @@
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -258,45 +259,97 @@ static int read_request(int fd, char *method, size_t method_size, char *path,
     return 0;
 }
 
+/* Serves one connection. An idle socket (for example a browser preconnect
+ * that never sends a request) only holds its own thread for the read timeout;
+ * with a single-threaded accept loop it froze every other request. */
+static void serve_connection(int client_fd, server_handler_t handler, void *user) {
+    char method[16];
+    char path[512];
+    char query[256];
+    int custom = 0;
+    struct timeval tv;
+
+    tv.tv_sec = IO_TIMEOUT_SECONDS;
+    tv.tv_usec = 0;
+    setsockopt(client_fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    setsockopt(client_fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+
+    if(read_request(client_fd, method, sizeof method, path, sizeof path,
+                    query, sizeof query, &custom) != 0) {
+        server_send(client_fd, 400, "text/plain", "Bad request", 11, 0);
+    } else if(strcmp(method, "GET") != 0 && strcmp(method, "POST") != 0) {
+        server_send(client_fd, 405, "text/plain", "Method not allowed", 18, 0);
+    } else {
+        server_request_t request;
+
+        request.method = method;
+        request.path = path;
+        request.query = query;
+        request.has_custom_header = custom;
+        handler(client_fd, &request, user);
+    }
+    close(client_fd);
+}
+
+typedef struct {
+    int client_fd;
+    server_handler_t handler;
+    void *user;
+} connection_t;
+
+static void *connection_thread(void *arg) {
+    connection_t *connection = (connection_t *)arg;
+    int client_fd = connection->client_fd;
+    server_handler_t handler = connection->handler;
+    void *user = connection->user;
+
+    free(connection);
+    serve_connection(client_fd, handler, user);
+    return NULL;
+}
+
 int server_run(int listen_fd, server_handler_t handler, void *user) {
+    pthread_attr_t attr;
+    int have_attr;
+
     /* A write to a closed socket must not kill the payload. */
     signal(SIGPIPE, SIG_IGN);
 
+    /* Threads are detached: the system frees them when they finish. */
+    have_attr = pthread_attr_init(&attr) == 0;
+    if(have_attr &&
+       pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED) != 0) {
+        pthread_attr_destroy(&attr);
+        have_attr = 0;
+    }
+
     for(;;) {
-        char method[16];
-        char path[512];
-        char query[256];
-        int custom = 0;
-        struct timeval tv;
+        connection_t *connection;
+        pthread_t thread;
         int client_fd = accept(listen_fd, NULL, NULL);
 
         if(client_fd < 0) {
             if(errno == EINTR || errno == ECONNABORTED) {
                 continue;
             }
+            if(have_attr) {
+                pthread_attr_destroy(&attr);
+            }
             return -1;
         }
 
-        /* An idle connection must not freeze the single-threaded server. */
-        tv.tv_sec = IO_TIMEOUT_SECONDS;
-        tv.tv_usec = 0;
-        setsockopt(client_fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
-        setsockopt(client_fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
-
-        if(read_request(client_fd, method, sizeof method, path, sizeof path,
-                        query, sizeof query, &custom) != 0) {
-            server_send(client_fd, 400, "text/plain", "Bad request", 11, 0);
-        } else if(strcmp(method, "GET") != 0 && strcmp(method, "POST") != 0) {
-            server_send(client_fd, 405, "text/plain", "Method not allowed", 18, 0);
-        } else {
-            server_request_t request;
-
-            request.method = method;
-            request.path = path;
-            request.query = query;
-            request.has_custom_header = custom;
-            handler(client_fd, &request, user);
+        connection = (connection_t *)malloc(sizeof *connection);
+        if(connection) {
+            connection->client_fd = client_fd;
+            connection->handler = handler;
+            connection->user = user;
+            if(have_attr &&
+               pthread_create(&thread, &attr, connection_thread, connection) == 0) {
+                continue;
+            }
+            free(connection);
         }
-        close(client_fd);
+        /* Out of memory or threads: serve this request inline instead. */
+        serve_connection(client_fd, handler, user);
     }
 }
